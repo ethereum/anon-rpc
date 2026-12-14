@@ -237,6 +237,18 @@ async function main() {
       // §11 storage demo: the worker persists a call counter and reports it.
       const callCount = r5.headers.get("x-anon-rpc-call-count");
 
+      // close() on a stream that has already settled resolves: the host
+      // prunes a stream when it settles, and a lifecycle call can cross the
+      // stream.closed event in flight. The worker waits for `closed` first, so
+      // this is the crossing every time rather than a timing race.
+      const closedFirst = await w
+        .fetch(`kps+echo://${cfg.kpsAddr}`, {
+          method: "POST",
+          body: "close-after-settle",
+          headers: { "x-kps-close": "after-settle" },
+        })
+        .then((r) => r.text(), (e) => `rejected: ${e?.message ?? e}`);
+
       w.close();
 
       // The minimal template worker works standalone under its own specifier.
@@ -312,7 +324,7 @@ async function main() {
         firstLog, kpsLog,
         sandbox, passthrough, echoed, sentPayload: payload, kpsRemote,
         echoedReq, echoedStream, abortName, afterAbort, callCount, configEcho,
-        fwdOptions, fwdCustom, fwdRefused,
+        fwdOptions, fwdCustom, fwdRefused, closedFirst,
         ptBody, ptCountHeader, ptKpsBody, kpsBadBootError, ptKpsGzBody, signalFailedError,
       };
     },
@@ -355,6 +367,7 @@ async function main() {
     result.kpsRemote,
     kpsAddr.split(":").slice(0, 2).join(":"),
   );
+  check("close() after the stream settled resolves", result.closedFirst, "close-after-settle");
   check("Request-object POST body honored (§5)", result.echoedReq, "via-request-object");
   check("ReadableStream body transfers across the boundary", result.echoedStream, "stream-body-via-kps");
   check("pre-aborted fetch rejects with AbortError", result.abortName, "AbortError");
@@ -415,7 +428,8 @@ async function main() {
     w.close();
     return { callCount, configEcho };
   }, evalCfg);
-  check("storage persists across page reloads (IndexedDB, §11)", afterReload.callCount, "7");
+  // 6 calls before the reload, plus the close-after-settle echo, plus this one.
+  check("storage persists across page reloads (IndexedDB, §11)", afterReload.callCount, "8");
   // This worker was constructed WITHOUT config: §7.1 requires undefined.
   check("absent config surfaces as undefined (§7.1)", afterReload.configEcho, null);
 

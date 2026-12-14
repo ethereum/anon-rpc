@@ -274,7 +274,12 @@ const page = await openPopup();
 
 // Fresh profile: the watch address and both RPC fields prefill themselves,
 // exactly as the web demo does. The fields being empty is what a reader hits
-// first, so it is worth asserting rather than assuming.
+// first, so it is worth asserting rather than assuming. The popup fills the
+// watch field only after a round-trip to the service worker, which page.goto
+// does not wait for.
+await page
+  .waitForFunction((w) => document.querySelector("#watch")?.value === w, WATCH, { timeout: 20_000 })
+  .catch(() => {});
 if ((await page.inputValue("#watch")) !== WATCH) {
   await fail("watch address did not prefill with the beacon deposit contract");
 }
