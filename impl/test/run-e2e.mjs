@@ -367,7 +367,7 @@ async function main() {
     result.kpsRemote,
     kpsAddr.split(":").slice(0, 2).join(":"),
   );
-  check("close() after the stream settled resolves (§10.2)", result.closedFirst, "close-after-settle");
+  check("close() after the stream settled resolves", result.closedFirst, "close-after-settle");
   check("Request-object POST body honored (§5)", result.echoedReq, "via-request-object");
   check("ReadableStream body transfers across the boundary", result.echoedStream, "stream-body-via-kps");
   check("pre-aborted fetch rejects with AbortError", result.abortName, "AbortError");

@@ -16,10 +16,12 @@ import type { PortRpc, RpcResult } from "../protocol.js";
 export function registerKpsBridge(rpc: PortRpc): () => void {
   const conns = new Map<number, Connection>();
   const streams = new Map<number, Stream>();
-  let nextId = 1;
+  // One counter per kind, so retiredStream/retiredConn below can't mix them up.
+  let nextStreamId = 1;
+  let nextConnId = 1;
 
   const addStream = (s: Stream): RpcResult => {
-    const streamId = nextId++;
+    const streamId = nextStreamId++;
     streams.set(streamId, s);
     // Close info is PUSHED to the worker (rather than pulled via an RPC): the
     // settlement is also the registry-prune point, so retired streams — half-
@@ -50,13 +52,14 @@ export function registerKpsBridge(rpc: PortRpc): () => void {
   // learns of it only when the closed event arrives. A lifecycle call can cross
   // that event in flight (read to EOF, then close(): the stream may already have
   // settled and been pruned). Such a call has nothing left to do, so it
-  // succeeds. Ids are never reused, so an id below nextId that is no longer
-  // live has retired.
-  const retired = (map: Map<number, unknown>, id: number): boolean => id < nextId && !map.has(id);
+  // succeeds. Ids are never reused, so an id below its kind's counter that is
+  // no longer live has retired; one never issued still throws.
+  const retiredStream = (id: number): boolean => id < nextStreamId && !streams.has(id);
+  const retiredConn = (id: number): boolean => id < nextConnId && !conns.has(id);
 
   rpc.on("kps.dial", async ({ addr }, { signal }) => {
     const c = await dial(addr, { signal });
-    const connId = nextId++;
+    const connId = nextConnId++;
     conns.set(connId, c);
     void c.closed.then((info) => {
       conns.delete(connId);
@@ -82,7 +85,7 @@ export function registerKpsBridge(rpc: PortRpc): () => void {
   });
 
   rpc.on("conn.close", async ({ connId, reason }: { connId: number; reason?: KpsReason }) => {
-    if (retired(conns, connId)) return { value: undefined };
+    if (retiredConn(connId)) return { value: undefined };
     await conn(connId).close(reason);
     conns.delete(connId); // the closed handler above also deletes; both are safe
     return { value: undefined };
@@ -98,22 +101,22 @@ export function registerKpsBridge(rpc: PortRpc): () => void {
   });
 
   rpc.on("stream.closeWrite", async ({ streamId }) => {
-    if (retired(streams, streamId)) return { value: undefined };
+    if (retiredStream(streamId)) return { value: undefined };
     await stream(streamId).closeWrite();
     return { value: undefined };
   });
   rpc.on("stream.cancelRead", async ({ streamId, reason }: { streamId: number; reason?: KpsReason }) => {
-    if (retired(streams, streamId)) return { value: undefined };
+    if (retiredStream(streamId)) return { value: undefined };
     await stream(streamId).cancelRead(reason);
     return { value: undefined };
   });
   rpc.on("stream.resetWrite", async ({ streamId, reason }: { streamId: number; reason?: KpsReason }) => {
-    if (retired(streams, streamId)) return { value: undefined };
+    if (retiredStream(streamId)) return { value: undefined };
     await stream(streamId).resetWrite(reason);
     return { value: undefined };
   });
   rpc.on("stream.close", async ({ streamId, reason }: { streamId: number; reason?: KpsReason }) => {
-    if (retired(streams, streamId)) return { value: undefined };
+    if (retiredStream(streamId)) return { value: undefined };
     await stream(streamId).close(reason);
     streams.delete(streamId); // the closed handler above also deletes; both are safe
     return { value: undefined };
