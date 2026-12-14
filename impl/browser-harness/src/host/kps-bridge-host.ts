@@ -46,6 +46,13 @@ export function registerKpsBridge(rpc: PortRpc): () => void {
     if (!s) throw new Error(`unknown streamId ${id}`);
     return s;
   };
+  // Streams and connections are pruned as soon as they settle, and the worker
+  // learns of it only when the closed event arrives. A lifecycle call can cross
+  // that event in flight (read to EOF, then close(): the stream may already have
+  // settled and been pruned). Such a call has nothing left to do, so it
+  // succeeds. Ids are never reused, so an id below nextId that is no longer
+  // live has retired.
+  const retired = (map: Map<number, unknown>, id: number): boolean => id < nextId && !map.has(id);
 
   rpc.on("kps.dial", async ({ addr }, { signal }) => {
     const c = await dial(addr, { signal });
@@ -75,6 +82,7 @@ export function registerKpsBridge(rpc: PortRpc): () => void {
   });
 
   rpc.on("conn.close", async ({ connId, reason }: { connId: number; reason?: KpsReason }) => {
+    if (retired(conns, connId)) return { value: undefined };
     await conn(connId).close(reason);
     conns.delete(connId); // the closed handler above also deletes; both are safe
     return { value: undefined };
@@ -90,18 +98,22 @@ export function registerKpsBridge(rpc: PortRpc): () => void {
   });
 
   rpc.on("stream.closeWrite", async ({ streamId }) => {
+    if (retired(streams, streamId)) return { value: undefined };
     await stream(streamId).closeWrite();
     return { value: undefined };
   });
   rpc.on("stream.cancelRead", async ({ streamId, reason }: { streamId: number; reason?: KpsReason }) => {
+    if (retired(streams, streamId)) return { value: undefined };
     await stream(streamId).cancelRead(reason);
     return { value: undefined };
   });
   rpc.on("stream.resetWrite", async ({ streamId, reason }: { streamId: number; reason?: KpsReason }) => {
+    if (retired(streams, streamId)) return { value: undefined };
     await stream(streamId).resetWrite(reason);
     return { value: undefined };
   });
   rpc.on("stream.close", async ({ streamId, reason }: { streamId: number; reason?: KpsReason }) => {
+    if (retired(streams, streamId)) return { value: undefined };
     await stream(streamId).close(reason);
     streams.delete(streamId); // the closed handler above also deletes; both are safe
     return { value: undefined };

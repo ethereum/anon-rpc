@@ -95,6 +95,9 @@ async function kpsEcho(addr: string, init?: AnonRequestInit): Promise<AnonFetchR
   // connection (exercising that bridge path and exposing remoteAddress);
   // otherwise the kps.openStream sugar is used. Both paths are e2e-covered.
   const viaDial = init?.headers?.some(([k, v]) => k.toLowerCase() === "x-kps-via" && v === "dial");
+  // `x-kps-close: after-settle` waits for `closed` before calling close(), so
+  // the close crosses the host's settle-and-prune deterministically.
+  const closeAfterSettle = init?.headers?.some(([k, v]) => k.toLowerCase() === "x-kps-close" && v === "after-settle");
   const headers: [string, string][] = [["content-type", "application/octet-stream"]];
 
   let stream;
@@ -115,6 +118,7 @@ async function kpsEcho(addr: string, init?: AnonRequestInit): Promise<AnonFetchR
   await writer.close(); // maps to closeWrite()
 
   const echoed = await readAll(stream.readable);
+  if (closeAfterSettle) await stream.closed;
   await stream.close();
   await closeConn?.();
 
